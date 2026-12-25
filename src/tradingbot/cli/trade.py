@@ -110,6 +110,28 @@ def paper(
     asyncio.run(engine.run())
 
 
+@app.command("paper-trend")
+def paper_trend(
+    balance: float = typer.Option(1_000_000, "--balance", "-b", help="Initial paper balance (KRW)"),
+    state_file: str = typer.Option(
+        "trend_paper.json", "--state-file", help="State persistence file"
+    ),
+) -> None:
+    """Paper trade the daily multi-coin trend portfolio (never places real orders)."""
+    from tradingbot.config import EnvSettings
+    from tradingbot.live.trend_paper import run
+    from tradingbot.notifications.telegram import TelegramNotifier
+
+    setup_logging()
+    console.print("[bold]Paper trading: daily trend portfolio[/bold]")
+    run(
+        Path(state_file),
+        balance,
+        load_config(Path("config")).backtest,
+        TelegramNotifier(EnvSettings()),
+    )
+
+
 @app.command()
 def status(
     state_file: str = typer.Option("state.json", "--state-file", help="State file path"),

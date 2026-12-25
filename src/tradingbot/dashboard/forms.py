@@ -28,8 +28,9 @@ from tradingbot.cli import app
 #: Commands that finish in seconds — run inline and show console output.
 SYNC_COMMANDS = frozenset({"data-list", "symbols", "status", "balance"})
 
-#: The GUI itself — no point launching it from inside itself.
-EXCLUDED_COMMANDS = frozenset({"dashboard"})
+#: The GUI itself — no point launching it from inside itself — and the trend
+#: portfolio, which runs as its own service with its own state format.
+EXCLUDED_COMMANDS = frozenset({"dashboard", "paper-trend"})
 
 #: GUI page → CLI commands surfaced there. The parity test asserts this
 #: covers every registered command, so extending the CLI forces a GUI slot.

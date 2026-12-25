@@ -106,6 +106,7 @@ tradingbot ml-tune-thresholds-all                             # Threshold sweep 
 # Paper / Live trading
 tradingbot paper --strategy sma_cross --symbol BTC/KRW --balance 1000000
 tradingbot paper --strategy sma_cross --symbol BTC/KRW --websocket
+tradingbot paper-trend --balance 2250000 --state-file state/trend_paper.json  # 8-coin daily trend portfolio, paper only
 tradingbot paper --entry "trend_up:4 + rsi_oversold:30" --exit "rsi_overbought:70" --symbol BTC/KRW
 tradingbot live --strategy sma_cross --symbol BTC/KRW --max-order 500000 --daily-loss-limit 200000
 tradingbot live --strategy sma_cross --symbol BTC/KRW --max-order-pct 1.2 --daily-loss-stops 3  # 잔고 비례 동적 한도
@@ -200,6 +201,7 @@ Strategies inherit from `Strategy` and implement three methods:
 - `src/tradingbot/live/engine.py` — Async live/paper trading loop (polling, candle detection, signal execution). Syncs WebSocket prices to `PaperExchange` each tick, recalculates stop loss from filled price, enforces stop in `_tick_symbol` with notification, uses slippage-adjusted expected price for sizing/validation, records equity each tick.
 - `src/tradingbot/live/state.py` — JSON-based state persistence with atomic write (positions, equity history, crash recovery)
 - `src/tradingbot/live/control.py` — Dashboard→engine control file (entry pause/resume kill-switch; engine polls it each tick, new entries only — exits/stops/rails unaffected)
+- `src/tradingbot/live/trend_paper.py` — Paper-only daily trend portfolio (8 coins, Donchian ensemble, vol-scaled weights); own state file, independent of `LiveEngine`
 - `src/tradingbot/live/order_manager.py` — Order lifecycle (submit, poll, timeout cancel, market re-order)
 - `src/tradingbot/risk/manager.py` — Position sizing (fixed-fractional), drawdown circuit breaker, stop loss. Max-open-positions cap exempts pyramiding adds (held symbol ≠ new slot)
 - `src/tradingbot/risk/pyramiding.py` — Signal-triggered pyramiding gate shared by backtest/live engines (`pyramiding.enabled` config, default off): held symbol re-evaluates entry when free cash ≥ max(50k KRW, `min_add_cash_pct`×equity); fill merges via `Position.add_tranche` (size-weighted avg entry, `entry_time` preserved — trailing exits anchor on it), stop/TP re-derived from blended avg. Inert under full sizing until deposits create idle cash

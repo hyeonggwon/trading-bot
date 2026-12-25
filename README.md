@@ -291,6 +291,9 @@ tradingbot paper --strategy sma_cross --symbol BTC/KRW --balance 1000000
 # WebSocket 모드 (REST API 호출 최소화)
 tradingbot paper --strategy sma_cross --symbol BTC/KRW --websocket
 
+# 8개 코인 일봉 추세 포트폴리오 모의투자 (하루 1회, UTC 자정 직후 리밸런싱, API 키 불필요)
+tradingbot paper-trend --balance 2250000 --state-file state/trend_paper.json
+
 # 필터 조합으로 실행
 tradingbot paper --entry "trend_up:4 + rsi_oversold:30" \
   --exit "rsi_overbought:70" --symbol BTC/KRW
