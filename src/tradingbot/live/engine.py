@@ -47,6 +47,10 @@ WS_PRICE_MAX_AGE_SECONDS = 60.0
 # Between candle polls, monitor prices / stop losses at this cadence (seconds)
 # so stops are enforced in real time instead of only at candle close.
 MONITOR_INTERVAL_SECONDS = 10.0
+# Look for a newly closed candle at this cadence. Sleeping a whole timeframe
+# instead acts hours after the close and drifts past candles entirely; already
+# processed candles are skipped, so polling often is harmless.
+CANDLE_POLL_SECONDS = 60
 # The monitor records equity far less often than it runs: the 1000-snapshot cap
 # would otherwise hold barely 3 hours of history at the 10s stop cadence.
 EQUITY_RECORD_INTERVAL_SECONDS = 60.0
@@ -57,7 +61,7 @@ MIN_ORDER_VALUE_KRW = 5_500
 # ponytail: fixed 60s backoff, make it exponential if one interval isn't enough.
 EXIT_RETRY_BACKOFF_SECONDS = 60.0
 
-# Timeframe to seconds for polling interval
+# Timeframe to seconds
 TIMEFRAME_SECONDS: dict[str, int] = {
     "1m": 60,
     "3m": 180,
@@ -134,7 +138,7 @@ class LiveEngine:
         self._running = True
         symbols = self.strategy.symbols
         timeframe = self.strategy.timeframe
-        poll_seconds = TIMEFRAME_SECONDS.get(timeframe, 3600)
+        poll_seconds = min(CANDLE_POLL_SECONDS, TIMEFRAME_SECONDS.get(timeframe, 3600))
 
         # Install signal handlers for graceful shutdown
         loop = asyncio.get_running_loop()
@@ -208,13 +212,17 @@ class LiveEngine:
 
         # Main loop (candle polling — WebSocket provides prices, REST provides candles)
         monitor_interval = min(MONITOR_INTERVAL_SECONDS, poll_seconds)
+        tick_failing = False
         while self._running:
             try:
                 await self._tick_all(symbols, timeframe)
+                tick_failing = False
             except Exception as e:
                 logger.error("tick_error", error=str(e), type=type(e).__name__)
-                if self.notifier:
+                # Alert once per outage, not on every poll
+                if self.notifier and not tick_failing:
                     await self.notifier.send_error(f"Tick error: {e}")
+                tick_failing = True
 
             # Between candle polls, monitor prices + stop losses at a faster
             # cadence (also keeps shutdown responsive — checks _running each tick).
@@ -257,6 +265,7 @@ class LiveEngine:
         # happens in _enforce_safety_rails on the transfer-immune ledger.
         equity = await self._calculate_equity(tickers)
         self.state.record_equity(equity)
+        self._last_equity_record = time.monotonic()
 
         # Enforce safety rails continuously (drawdown breaker + daily-loss
         # limit incl. unrealized PnL). On breach, positions are flattened and

@@ -65,3 +65,9 @@ CLAUDE.md 의 "How not" 섹션은 이 파일을 1줄로만 가리킨다.
 **원인:** `MLStrategyWalkForwardReport`는 `return_pct`/`cumulative_return_pct`/`max_dd_pct`가 **% 단위**(`total_return * 100`, `ml/strategy_walk_forward.py`)인데 `WalkForwardReport`는 fraction 단위. 이름의 `_pct` 접미사를 지나치면 두 보고서를 그대로 섞게 됨.
 **처방:** 두 보고서를 한 척도로 비교할 땐 반드시 `backtest/pipeline.py`의 `serialize_ml_wf_report()` 경유(/100 정규화 + 단위 고정 테스트 `tests/test_pipeline.py::TestMlWfAdapter`). 새 지표 추가 시 `_pct` 접미사면 fraction 변환 후 공통 스키마에 편입.
 **참고:** 파이프라인 ML 통합 (2026-07-08).
+
+## 라이브 루프를 타임프레임 길이만큼 sleep · 2026-12-25
+
+**증상:** 4h 봇이 봉 마감 후 1.5~3시간 뒤에 진입하고, 며칠에 한 번은 봉 하나를 통째로 건너뛴다(에러·로그 없음).
+**원인:** 폴링 기준점이 부팅 시각이라 마감과 정렬되지 않고, 모니터 호출 지연이 누적돼 주기가 4h 보다 길어진다. 정각 정렬만으로는 부족하다 — 새 봉은 첫 체결 후에야 생겨서, 그 전에 조회하면 `iloc[:-1]` 이 방금 닫힌 봉을 버린다.
+**처방:** `live/engine.py` 는 `CANDLE_POLL_SECONDS`(60초)마다 조회하고, 중복 처리는 `_last_candle_ts` 가 막는다. 회귀: `tests/test_live_engine.py::TestCandlePollCadence`.

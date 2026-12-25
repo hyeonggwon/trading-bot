@@ -2426,3 +2426,94 @@ class TestExitRetryBackoff:
 
         assert "BTC/KRW" not in state.positions
         assert "BTC/KRW" not in engine._exit_retry_after
+
+
+class TestCandlePollCadence:
+    """Every closed candle is acted on promptly, however slow the monitor calls."""
+
+    @staticmethod
+    def _engine(tmp_path, monkeypatch, *, hours, fail_between=None, notifier=None):
+        """4h engine on a fake clock; returns (engine, {candle_open: seconds after close})."""
+        clock = {"now": pd.Timestamp("2026-08-28 12:10:04", tz="UTC")}
+        end = clock["now"] + pd.Timedelta(hours=hours)
+        seen: dict[pd.Timestamp, float] = {}
+
+        class ClockFeed(MockDataFeed):
+            async def fetch_ohlcv(self, symbol, timeframe="1h", since=None, limit=100):
+                if fail_between and fail_between[0] <= clock["now"] < fail_between[1]:
+                    raise ConnectionError("exchange down")
+                # Upbit creates a candle on its first trade, here 5s after the boundary
+                last = (clock["now"] - pd.Timedelta(seconds=5)).floor("4h")
+                df = await super().fetch_ohlcv(symbol, limit=limit)
+                df.index = pd.date_range(end=last, periods=limit, freq="4h")
+                return df
+
+            async def fetch_ticker(self, symbol):
+                if fail_between and fail_between[0] <= clock["now"] < fail_between[1]:
+                    raise ConnectionError("exchange down")
+                clock["now"] += pd.Timedelta(seconds=1.15)  # API latency
+                return await super().fetch_ticker(symbol)
+
+        class RecordingStrategy(StubStrategy):
+            def should_entry(self, df, symbol):
+                close = df.index[-1] + pd.Timedelta(hours=4)
+                seen[df.index[-1]] = (clock["now"] - close).total_seconds()
+                return None
+
+        strategy = RecordingStrategy()
+        strategy._timeframe = "4h"
+        engine = LiveEngine(
+            strategy=strategy,
+            exchange=PaperExchange(ClockFeed(), initial_balance=10_000_000),
+            config=AppConfig(),
+            state_manager=StateManager(tmp_path / "state.json"),
+            notifier=notifier,
+        )
+
+        async def fake_sleep(seconds):
+            clock["now"] += pd.Timedelta(seconds=seconds)
+            if clock["now"] >= end:
+                engine._running = False
+
+        monkeypatch.setattr("tradingbot.live.engine.asyncio.sleep", fake_sleep)
+        monkeypatch.setattr(engine, "_persist_state", lambda: None)  # disk writes dominate
+        return engine, seen
+
+    @pytest.mark.asyncio
+    async def test_no_candle_skipped_or_late(self, tmp_path, monkeypatch):
+        engine, seen = self._engine(tmp_path, monkeypatch, hours=48)
+        await engine.run()
+
+        expected = pd.date_range("2026-08-28 12:00", "2026-08-30 08:00", freq="4h", tz="UTC")
+        assert list(seen) == list(expected)
+        assert max(seen.values()) < 120
+
+    @pytest.mark.asyncio
+    async def test_outage_recovers_within_candle_and_alerts_once(self, tmp_path, monkeypatch):
+        class Notifier:
+            def __init__(self):
+                self.errors = []
+
+            async def send_error(self, message):
+                self.errors.append(message)
+
+        notifier = Notifier()
+        # Down from just before the 16:00 close until 16:30
+        down = (
+            pd.Timestamp("2026-08-28 15:55", tz="UTC"),
+            pd.Timestamp("2026-08-28 16:30", tz="UTC"),
+        )
+        engine, seen = self._engine(
+            tmp_path, monkeypatch, hours=6, fail_between=down, notifier=notifier
+        )
+
+        async def equity(tickers):
+            if not tickers:
+                raise ConnectionError("exchange down")
+            return 10_000_000.0
+
+        monkeypatch.setattr(engine, "_calculate_equity", equity)
+        await engine.run()
+
+        assert seen[pd.Timestamp("2026-08-28 12:00", tz="UTC")] < 30 * 60 + 120
+        assert len(notifier.errors) == 1
